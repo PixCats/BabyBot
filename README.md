@@ -16,7 +16,7 @@ BabyBot does the legwork. **You stay in control of anything that leaves your pho
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
 [![TikTok](https://img.shields.io/badge/TikTok-@no0blvl99-000000?style=for-the-badge&logo=tiktok&logoColor=white)](https://www.tiktok.com/@no0blvl99)
 
-**No longer on Google Play.** To use it, [build it yourself](#build-it-yourself).
+**No longer on Google Play.** [Download the APK](https://github.com/PixCats/BabyBot/releases/latest) or [build it yourself](#build-it-yourself).
 
 🎥 **See BabyBot in action** → [tiktok.com/@no0blvl99](https://www.tiktok.com/@no0blvl99)
 
@@ -222,6 +222,14 @@ Yours if you want them:
 - Finishing the 3D drawing engine
 - Better tool calling with small local models
 - An iOS version
+
+---
+
+## Install the APK
+
+1. Download the `.apk` from the [latest release](https://github.com/PixCats/BabyBot/releases/latest) on your phone and open it
+2. Android will ask whether you want to allow installs from this source
+3. **Had BabyBot from Google Play?** Uninstall that one first, because it's signed with a different key. That deletes your chats, memories and settings in the app.
 
 ---
 
