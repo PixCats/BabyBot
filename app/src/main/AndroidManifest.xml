@@ -1,0 +1,370 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Voice -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.DETECT_SCREENSHOTS" />
+
+    <!-- Foreground service for keeping chat work alive when backgrounded.
+         FOREGROUND_SERVICE is the umbrella permission (Android 9+).
+         FOREGROUND_SERVICE_DATA_SYNC is the type-specific permission
+         required on Android 14+ for services of this type. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- FOREGROUND_SERVICE_MICROPHONE: required on Android 14+ for the
+         combined-type service to keep audio capture alive when the app
+         is backgrounded (hands-free voice mode). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- POST_NOTIFICATIONS: foreground services need to show a
+         notification, and on Android 13+ that requires explicit
+         permission. We don't ask for it eagerly - the OS will surface
+         the prompt the first time the service tries to start. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Network (for remote backends) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+
+    <!-- Location (for navigation commands) -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!--  Contacts (for calling/texting people by name)  -->
+    <uses-permission android:name="android.permission.READ_CONTACTS"/>
+
+    <!-- Query installed apps (for app launching commands) -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- Read recent screenshots so we can offer them as a quick-attach
+        suggestion in the input bar (Samsung saves screenshots to file
+        not to clipboard, unlike iOS). -->
+
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+
+    <!-- ACCESS_MEDIA_LOCATION: required on Android 10+ to read the
+         ORIGINAL GPS-containing EXIF from a photo via MediaStore.
+         Without this, Android's privacy filter strips GPS from EXIF
+         when the image is opened through a content:// URI (the modern
+         photo picker), even for our own user who explicitly attached
+         it. The user must grant this at runtime - it appears in the
+         standard permission dialog alongside other dangerous perms.
+         Pairs with MediaStore.setRequireOriginal() in
+         PhotoMetadataExtractor; without the permission, that call
+         throws SecurityException. -->
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
+
+    <!-- MANAGE_EXTERNAL_STORAGE removed 2026-06-12: Play policy
+         rejection ("not a core feature"). All file operations now run
+         through MediaStore, which grants access to files this app
+         created without any permission. -->
+
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:name=".BabyBotApplication"
+        android:label="BabyBot"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.BabyBot"
+        android:usesCleartextTraffic="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density|fontScale|navigation">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+        </activity>
+
+        <!-- ================================================================
+             FileEditorActivity: BabyBot's built-in code editor.
+
+             Declared with intent-filters for ACTION_VIEW so this activity
+             appears in Android's "Open with" sheet whenever the user taps
+             a supported file in any file manager / Gmail / Drive / etc.
+
+             Three filter blocks:
+
+             1. MIME-type filter for plain-text MIME categories. Catches
+                files where Android has correctly identified the MIME.
+
+             2. Wide pathPattern filter on file:// and content:// URIs
+                with extensionless / generic MIME types. Needed because
+                Android frequently reports application/octet-stream for
+                code files (.py, .kt, .rs etc.) regardless of their real
+                content. Each extension needs at least one pathPattern.
+
+             3. Duplicate set of pathPatterns with the ".*\\..*\\.EXT"
+                escape-quirk workaround. Android's pathPattern engine has
+                a documented bug where patterns starting with .* don't
+                match path segments that themselves contain dots. The
+                workaround is to register both ".*\\.EXT" and ".*\\..*\\.EXT"
+                for every extension. Yes it's hideous; this is the
+                officially-recommended fix.
+
+             ================================================================ -->
+        <activity
+            android:name=".FileEditorActivity"
+            android:exported="true"
+            android:label="BabyBot Editor"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density|fontScale|navigation">
+
+            <!-- Filter block 1: known plain-text MIME types -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="file" />
+                <data android:scheme="content" />
+
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="text/html" />
+                <data android:mimeType="text/css" />
+                <data android:mimeType="text/xml" />
+                <data android:mimeType="text/markdown" />
+                <data android:mimeType="text/x-markdown" />
+                <data android:mimeType="text/x-python" />
+                <data android:mimeType="text/x-java" />
+                <data android:mimeType="text/x-kotlin" />
+                <data android:mimeType="text/x-c" />
+                <data android:mimeType="text/x-c++" />
+                <data android:mimeType="text/x-go" />
+                <data android:mimeType="text/x-rust" />
+                <data android:mimeType="text/x-ruby" />
+                <data android:mimeType="text/x-shellscript" />
+                <data android:mimeType="text/x-sql" />
+                <data android:mimeType="text/x-yaml" />
+                <data android:mimeType="text/yaml" />
+                <data android:mimeType="text/x-toml" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="application/javascript" />
+                <data android:mimeType="application/typescript" />
+                <data android:mimeType="application/xml" />
+                <data android:mimeType="application/xhtml+xml" />
+                <data android:mimeType="application/x-yaml" />
+                <data android:mimeType="application/x-sh" />
+                <data android:mimeType="application/x-shellscript" />
+                <data android:mimeType="application/sql" />
+            </intent-filter>
+
+            <!-- Filter block 2: by file extension, primary pattern.
+                 mimeType "*/*" combined with pathPattern means "any MIME,
+                 but the path must end in this extension". This catches the
+                 application/octet-stream cases. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="file" />
+                <data android:scheme="content" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+
+                <!-- Brace-family -->
+                <data android:pathPattern=".*\\.kt" />
+                <data android:pathPattern=".*\\.kts" />
+                <data android:pathPattern=".*\\.java" />
+                <data android:pathPattern=".*\\.js" />
+                <data android:pathPattern=".*\\.mjs" />
+                <data android:pathPattern=".*\\.cjs" />
+                <data android:pathPattern=".*\\.jsx" />
+                <data android:pathPattern=".*\\.ts" />
+                <data android:pathPattern=".*\\.tsx" />
+                <data android:pathPattern=".*\\.go" />
+                <data android:pathPattern=".*\\.rs" />
+                <data android:pathPattern=".*\\.swift" />
+                <data android:pathPattern=".*\\.c" />
+                <data android:pathPattern=".*\\.h" />
+                <data android:pathPattern=".*\\.cpp" />
+                <data android:pathPattern=".*\\.cc" />
+                <data android:pathPattern=".*\\.cxx" />
+                <data android:pathPattern=".*\\.hpp" />
+                <data android:pathPattern=".*\\.hh" />
+                <data android:pathPattern=".*\\.cs" />
+                <data android:pathPattern=".*\\.scala" />
+                <data android:pathPattern=".*\\.dart" />
+
+                <!-- Indent-family / shell -->
+                <data android:pathPattern=".*\\.py" />
+                <data android:pathPattern=".*\\.pyw" />
+                <data android:pathPattern=".*\\.rb" />
+                <data android:pathPattern=".*\\.sh" />
+                <data android:pathPattern=".*\\.bash" />
+                <data android:pathPattern=".*\\.zsh" />
+
+                <!-- Data / markup -->
+                <data android:pathPattern=".*\\.json" />
+                <data android:pathPattern=".*\\.jsonc" />
+                <data android:pathPattern=".*\\.yaml" />
+                <data android:pathPattern=".*\\.yml" />
+                <data android:pathPattern=".*\\.toml" />
+                <data android:pathPattern=".*\\.xml" />
+                <data android:pathPattern=".*\\.html" />
+                <data android:pathPattern=".*\\.htm" />
+                <data android:pathPattern=".*\\.css" />
+                <data android:pathPattern=".*\\.scss" />
+                <data android:pathPattern=".*\\.less" />
+                <data android:pathPattern=".*\\.md" />
+                <data android:pathPattern=".*\\.markdown" />
+                <data android:pathPattern=".*\\.sql" />
+
+                <!-- Config -->
+                <data android:pathPattern=".*\\.gradle" />
+                <data android:pathPattern=".*\\.properties" />
+                <data android:pathPattern=".*\\.ini" />
+                <data android:pathPattern=".*\\.conf" />
+                <data android:pathPattern=".*\\.cfg" />
+                <data android:pathPattern=".*\\.env" />
+
+                <!-- Plain -->
+                <data android:pathPattern=".*\\.txt" />
+                <data android:pathPattern=".*\\.log" />
+                <data android:pathPattern=".*\\.csv" />
+                <data android:pathPattern=".*\\.tsv" />
+            </intent-filter>
+
+            <!-- Filter block 3: dotted-path-segment workaround. Required
+                 because Android's pathPattern engine fails to match files
+                 located in directories with dots in their name (e.g.
+                 /storage/emulated/0/projects/my.app/main.py). This
+                 duplicate block uses .*\..*\.EXT to catch those cases. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="file" />
+                <data android:scheme="content" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+
+                <data android:pathPattern=".*\\..*\\.kt" />
+                <data android:pathPattern=".*\\..*\\.kts" />
+                <data android:pathPattern=".*\\..*\\.java" />
+                <data android:pathPattern=".*\\..*\\.js" />
+                <data android:pathPattern=".*\\..*\\.mjs" />
+                <data android:pathPattern=".*\\..*\\.cjs" />
+                <data android:pathPattern=".*\\..*\\.jsx" />
+                <data android:pathPattern=".*\\..*\\.ts" />
+                <data android:pathPattern=".*\\..*\\.tsx" />
+                <data android:pathPattern=".*\\..*\\.go" />
+                <data android:pathPattern=".*\\..*\\.rs" />
+                <data android:pathPattern=".*\\..*\\.swift" />
+                <data android:pathPattern=".*\\..*\\.c" />
+                <data android:pathPattern=".*\\..*\\.h" />
+                <data android:pathPattern=".*\\..*\\.cpp" />
+                <data android:pathPattern=".*\\..*\\.cc" />
+                <data android:pathPattern=".*\\..*\\.cxx" />
+                <data android:pathPattern=".*\\..*\\.hpp" />
+                <data android:pathPattern=".*\\..*\\.hh" />
+                <data android:pathPattern=".*\\..*\\.cs" />
+                <data android:pathPattern=".*\\..*\\.scala" />
+                <data android:pathPattern=".*\\..*\\.dart" />
+                <data android:pathPattern=".*\\..*\\.py" />
+                <data android:pathPattern=".*\\..*\\.pyw" />
+                <data android:pathPattern=".*\\..*\\.rb" />
+                <data android:pathPattern=".*\\..*\\.sh" />
+                <data android:pathPattern=".*\\..*\\.bash" />
+                <data android:pathPattern=".*\\..*\\.zsh" />
+                <data android:pathPattern=".*\\..*\\.json" />
+                <data android:pathPattern=".*\\..*\\.jsonc" />
+                <data android:pathPattern=".*\\..*\\.yaml" />
+                <data android:pathPattern=".*\\..*\\.yml" />
+                <data android:pathPattern=".*\\..*\\.toml" />
+                <data android:pathPattern=".*\\..*\\.xml" />
+                <data android:pathPattern=".*\\..*\\.html" />
+                <data android:pathPattern=".*\\..*\\.htm" />
+                <data android:pathPattern=".*\\..*\\.css" />
+                <data android:pathPattern=".*\\..*\\.scss" />
+                <data android:pathPattern=".*\\..*\\.less" />
+                <data android:pathPattern=".*\\..*\\.md" />
+                <data android:pathPattern=".*\\..*\\.markdown" />
+                <data android:pathPattern=".*\\..*\\.sql" />
+                <data android:pathPattern=".*\\..*\\.gradle" />
+                <data android:pathPattern=".*\\..*\\.properties" />
+                <data android:pathPattern=".*\\..*\\.ini" />
+                <data android:pathPattern=".*\\..*\\.conf" />
+                <data android:pathPattern=".*\\..*\\.cfg" />
+                <data android:pathPattern=".*\\..*\\.env" />
+                <data android:pathPattern=".*\\..*\\.txt" />
+                <data android:pathPattern=".*\\..*\\.log" />
+                <data android:pathPattern=".*\\..*\\.csv" />
+                <data android:pathPattern=".*\\..*\\.tsv" />
+            </intent-filter>
+
+            <!-- Filter block 4: extensionless special filenames -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="file" />
+                <data android:scheme="content" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+
+                <data android:pathPattern=".*Dockerfile" />
+                <data android:pathPattern=".*\\.gitignore" />
+                <data android:pathPattern=".*\\.dockerignore" />
+                <data android:pathPattern=".*Makefile" />
+            </intent-filter>
+        </activity>
+
+        <!-- FileProvider lets the system camera app write a capture file
+            into our cache dir and return its URI - no permissions needed
+            because the URI grants access per-intent. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- AdMob App ID. The SDK reads it from HERE (not from AdsConfig).
+             TEST id below keeps closed-testing devices off the real account.
+             PRODUCTION ONLY: put your real app id here
+             at the same time you set
+             USE_REAL_ADS = true in AdsConfig.kt. -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-3940256099942544~3347511713" />
+        <!-- Background work foreground service: keeps the process alive
+             while a chat round is in flight AND while always-listen
+             (hands-free) holds the mic open. Type combines dataSync
+             (HTTP API calls) with microphone (continuous STT). -->
+        <service
+            android:name=".services.BackgroundWorkService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync|microphone" />
+
+        <!-- Tries new drawing programs, see DrawProcess: may crash without taking bb with it -->
+        <service
+            android:name="baby.bot.draw.code.DrawService"
+            android:process=":draw"
+            android:exported="false" />
+
+        <service
+            android:name=".email.EmailWatchService"
+            android:foregroundServiceType="dataSync"
+            android:exported="false" />
+        <receiver
+            android:name=".email.EmailAutonomyReceiver"
+            android:exported="false" />
+
+    </application>
+
+</manifest>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Let FileProvider hand out URIs for files in the app's cache dir.
+         Used by the camera capture flow to receive a full-resolution photo. -->
+    <cache-path name="camera_captures" path="camera/" />
+
+    <!-- Expose the Downloads folder so files written by create_file (on
+         pre-API-29 devices using the filesystem fallback) can be opened by
+         external apps via a content:// URI. On API 29+ the file is written
+         via MediaStore which already returns a content:// URI - this entry
+         is only needed for the legacy path. -->
+    <external-path name="downloads" path="Download/" />
+</paths>

@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">BabyBot</string>
+    <string name="a11y_summary">Lets BabyBot read what\'s on screen and tap buttons in other apps when you ask it to.</string>
+    <string name="a11y_description">Enable this if you want BabyBot to interact with apps for you - like searching YouTube, controlling music, or navigating menus by voice or chat. BabyBot will only act when you explicitly ask. Banking and payment apps are protected and cannot be controlled.</string>
+</resources>

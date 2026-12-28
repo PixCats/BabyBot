@@ -1,0 +1,541 @@
+package baby.bot.app.utils.fileformats
+
+import android.util.Log
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.font.PDFont
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.tom_roush.pdfbox.text.TextPosition
+import com.tom_roush.pdfbox.util.Matrix
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.StringWriter
+
+/**
+ * In-place text editing for PDFs.
+ *
+ * Finds and replaces text while preserving layout, images, and other content.
+ * Works by: finding text position → drawing white rectangle → drawing new text.
+ *
+ * Limitations:
+ * - Background should be white (we cover old text with white)
+ * - Single-line replacements only
+ * - Uses Helvetica font (original font may differ)
+ * - Case-sensitive exact match required
+ */
+object PdfTextEditor {
+
+    private const val TAG = "PdfTextEditor"
+
+    /**
+     * Margin around the inpaint rectangle, in PDF user units. Just enough
+     * to swallow the original glyph's antialiased edges and any descender/
+     * accent overflow without bleeding into neighbouring characters.
+     */
+    private const val INPAINT_PADDING = 2f
+
+    /** Vertical reach above the baseline (cap height ~= 0.75 of em). */
+    private const val CAP_HEIGHT_RATIO = 0.85f
+
+    /** Vertical reach below the baseline (descender ~= 0.25 of em). */
+    private const val DESCENDER_RATIO = 0.30f
+
+    /**
+     * Sticky refusal cache. Once we've determined a (pdfBytes, oldText,
+     * newText) tuple can't be edited because of subset-font incompatibility,
+     * we remember the verdict so the same call within the session returns
+     * instantly without re-parsing the PDF. The model often retries the
+     * exact same edit_file call after seeing the workflow hint - this
+     * makes those retries cheap and instant rather than re-running
+     * extraction 6 times in a row (see Pp.pdf loop, 2026-06-12 05:38).
+     *
+     * Keyed by content hash of the pdf bytes + the edit request, so a
+     * different PDF or a different edit gets fresh evaluation.
+     */
+    private val refusalCache = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, EditResult.FontIncompatible>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: Map.Entry<String, EditResult.FontIncompatible>?): Boolean {
+                // Bound the cache - 64 entries is enough for a long session
+                // and prevents unbounded growth across multiple PDFs.
+                return size > 64
+            }
+        }
+    )
+
+    private fun cacheKey(pdfBytes: ByteArray, old: String, new: String): String {
+        // Hash a few signature bytes plus the edit strings - cheap and
+        // distinguishes different PDFs without hashing the whole file.
+        val signature = pdfBytes.size.toString() + ":" +
+            (if (pdfBytes.size >= 1024) pdfBytes.copyOfRange(0, 256).contentHashCode() else pdfBytes.contentHashCode())
+        return "$signature|$old=>$new"
+    }
+
+    /**
+     * When a width measurement comes back unusable (zero/NaN/Infinite -
+     * happens with embedded-subset fonts where the resource is encoded
+     * for the document's specific glyph set, not standard ASCII), we
+     * fall back to this fraction of the font size per character. It's
+     * deliberately generous - over-covering is benign (extra whitespace),
+     * under-covering leaves visible original characters next to the edit.
+     */
+    private const val WIDTH_FALLBACK_PER_CHAR = 0.55f
+
+    sealed class EditResult {
+        data class Success(val bytes: ByteArray, val replacements: Int) : EditResult() {
+            override fun equals(other: Any?): Boolean {
+                if (this === other) return true
+                if (javaClass != other?.javaClass) return false
+
+                other as Success
+
+                if (replacements != other.replacements) return false
+                if (!bytes.contentEquals(other.bytes)) return false
+
+                return true
+            }
+
+            override fun hashCode(): Int {
+                var result = replacements
+                result = 31 * result + bytes.contentHashCode()
+                return result
+            }
+        }
+
+        data class Failure(val reason: String) : EditResult()
+
+        /**
+         * Distinct failure type for the unfixable case: the document's
+         * original font is a subset (its glyph table only contains the
+         * characters the document originally used). The replacement
+         * contains characters the font physically cannot draw. Renderers
+         * fall back to Helvetica which doesn't match the original look,
+         * so we refuse the edit instead of silently producing a visibly
+         * wrong PDF. This is the dominant failure mode for real-world
+         * PDFs (bank statements, invoices, anything generated by Word
+         * or LaTeX) because subsetting is standard practice - it shrinks
+         * file size by 10-100x. Almost every PDF in the wild hits this.
+         */
+        data class FontIncompatible(
+            val originalFont: String,
+            val missingChars: String,
+            val replacementText: String
+        ) : EditResult()
+    }
+
+    /** Holds position info for a character */
+    private data class CharPos(
+        val char: Char,
+        val x: Float,
+        val y: Float,
+        val width: Float,
+        val height: Float,  // Actual character height from PDF
+        val fontSize: Float,
+        val pageNum: Int,
+        /** Original PDFont this character was rendered with - propagated
+         *  to the Match so the replacement can use the same font. */
+        val font: PDFont?
+    )
+
+    /** Holds info about a found match */
+    private data class Match(
+        val pageNum: Int,
+        val x: Float,
+        val y: Float,
+        val fontSize: Float,
+        val height: Float,  // Actual character height for accurate sizing
+        val width: Float,
+        /**
+         * The PDFont the original characters were drawn in. When non-null
+         * we render the replacement in the same font for a seamless edit;
+         * when null (embedded subset that doesn't speak ASCII, or any other
+         * resource that can't render our replacement string), we fall back
+         * to Helvetica - visible mismatch but legible, which is the honest
+         * trade-off for an open-source mobile PDF editor.
+         */
+        val font: PDFont?
+    )
+
+    /**
+     * Find and replace text in a PDF.
+     */
+    fun replaceText(pdfBytes: ByteArray, oldText: String, newText: String): EditResult {
+        if (oldText.isEmpty()) return EditResult.Failure("Search text cannot be empty")
+        if (oldText.contains("\n")) return EditResult.Failure(
+            "Multi-line replacements not supported."
+        )
+
+        // Sticky-refusal check: if we already determined this exact edit
+        // can't work on this PDF, return the same verdict immediately.
+        // Saves a full parse + match scan when the model retries.
+        val key = cacheKey(pdfBytes, oldText, newText)
+        refusalCache[key]?.let {
+            Log.d(TAG, "refusalCache hit - returning prior FontIncompatible verdict for '$oldText'")
+            return it
+        }
+
+        return try {
+            // Load directly from byte array - simpler and more reliable
+            PDDocument.load(pdfBytes).use { doc ->
+                if (doc.isEncrypted) return EditResult.Failure("PDF is encrypted.")
+
+                // Collect character positions from all pages
+                val allChars = mutableListOf<CharPos>()
+                for (pageNum in 0 until doc.numberOfPages) {
+                    val page = doc.getPage(pageNum)
+                    collectCharPositions(doc, pageNum, allChars)
+                }
+
+                if (allChars.isEmpty()) {
+                    return EditResult.Failure("PDF has no extractable text (might be scanned).")
+                }
+
+                // Find matches
+                val matches = findMatches(allChars, oldText)
+                if (matches.isEmpty()) {
+                    return EditResult.Failure(
+                        "Text \"$oldText\" not found. Must match exactly (case-sensitive)."
+                    )
+                }
+
+                Log.d(TAG, "Found ${matches.size} match(es) for replacement")
+
+                // Up-front compatibility check: if the original font can't
+                // render the new text, drawing it in a fallback font will
+                // produce a visibly broken result. Refuse the edit cleanly
+                // rather than producing a "saved" PDF that looks wrong.
+                // We check the FIRST match's font as representative -
+                // matches across pages with different fonts are extremely
+                // rare and the failure path tells the user what to do.
+                val firstFont = matches.first().font
+                if (firstFont != null) {
+                    val missing = findUnrenderableChars(firstFont, newText)
+                    if (missing.isNotEmpty()) {
+                        val verdict = EditResult.FontIncompatible(
+                            originalFont = firstFont.name ?: firstFont.javaClass.simpleName,
+                            missingChars = missing,
+                            replacementText = newText
+                        )
+                        refusalCache[key] = verdict
+                        return verdict
+                    }
+                }
+
+                var replaced = 0
+                for (m in matches) {
+                    val page = doc.getPage(m.pageNum)
+                    if (applyReplacement(doc, page, m, newText)) {
+                        replaced++
+                        Log.d(TAG, "Replacement $replaced applied on page ${m.pageNum}")
+                    } else {
+                        Log.w(TAG, "Replacement failed on page ${m.pageNum}")
+                    }
+                }
+
+                if (replaced == 0) {
+                    return EditResult.Failure("No replacements could be applied (PDF structure may be unsupported).")
+                }
+
+                val out = ByteArrayOutputStream()
+
+                // saveIncremental appends a delta block to the original
+                // bytes rather than rewriting xref. Critical for Chrome:
+                // PDF.js validates xref tables more strictly than Adobe
+                // Reader, and a fresh-save xref written by PdfBox-Android
+                // is just-barely-acceptable to Acrobat but trips PDF.js.
+                // Incremental save preserves the original xref intact;
+                // the delta is a well-defined PDF mechanism (same one
+                // used by form fills) every viewer handles correctly.
+                doc.saveIncremental(out)
+                Log.d(TAG, "PDF saved incrementally, output size: ${out.size()} bytes (input: ${pdfBytes.size} bytes)")
+
+                EditResult.Success(out.toByteArray(), replaced)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "PDF edit failed", e)
+            EditResult.Failure("PDF edit failed: ${e.message}")
+        }
+    }
+
+    /**
+     * Collect character positions from a page using a custom PDFTextStripper.
+     */
+    private fun collectCharPositions(
+        doc: PDDocument,
+        pageNum: Int,
+        outChars: MutableList<CharPos>
+    ) {
+        try {
+            val stripper = object : PDFTextStripper() {
+                init {
+                    sortByPosition = true
+                }
+
+                private var currentPage = 0
+
+                override fun startPage(page: PDPage) {
+                    super.startPage(page)
+                    currentPage = document.pages.indexOf(page)
+                }
+
+                // This is called for each character group with position info
+                override fun writeString(text: String, textPositions: MutableList<TextPosition>) {
+                    for (pos in textPositions) {
+                        val char = pos.unicode?.firstOrNull() ?: continue
+                        // Use the adjusted X/Y that account for text direction
+                        // TextPosition's getY() returns Y in PDF coordinate system (Y from bottom)
+                        // But we need to verify this with getYDirAdj() which accounts for direction
+                        val x = pos.x
+                        val y = pos.y
+                        // Width from widthDirAdj is in PDF user units after
+                        // direction adjustment - this is the right number for
+                        // sizing the inpaint rectangle. For subset fonts the
+                        // value can occasionally come back as 0 or NaN; we
+                        // fall back to a fraction of fontSize when that happens.
+                        val rawWidth = pos.widthDirAdj
+                        val width = if (rawWidth.isNaN() || rawWidth.isInfinite() || rawWidth <= 0f)
+                            pos.fontSize * WIDTH_FALLBACK_PER_CHAR
+                        else rawWidth
+                        val height = pos.heightDir
+                        val fontSize = if (pos.fontSize > 0) pos.fontSize else 12f
+
+                        if (x.isNaN() || x.isInfinite() || y.isNaN() || y.isInfinite()) {
+                            continue
+                        }
+
+                        outChars.add(CharPos(
+                            char = char,
+                            x = x,
+                            y = y,
+                            width = width,
+                            height = height,
+                            fontSize = fontSize,
+                            pageNum = currentPage,
+                            // Capture the actual font the glyph was drawn in,
+                            // not an assumed Helvetica. Falls back to null if
+                            // the position has no font reference (rare).
+                            font = pos.font
+                        ))
+                    }
+                    super.writeString(text, textPositions)
+                }
+            }
+
+            stripper.startPage = pageNum + 1
+            stripper.endPage = pageNum + 1
+            stripper.writeText(doc, StringWriter())
+
+        } catch (e: Exception) {
+            Log.w(TAG, "Error on page $pageNum: ${e.message}")
+        }
+    }
+
+    /**
+     * Find matches for search text in character positions.
+     */
+    private fun findMatches(chars: List<CharPos>, searchText: String): List<Match> {
+        val matches = mutableListOf<Match>()
+        val searchChars = searchText.toCharArray()
+
+        if (chars.isEmpty() || searchChars.isEmpty()) return matches
+
+        var i = 0
+        while (i <= chars.size - searchChars.size) {
+            var matched = true
+            var totalWidth = 0f
+            var firstY = chars[i].y
+            var firstX = chars[i].x
+            var fontSize = chars[i].fontSize
+            var height = chars[i].height
+
+            for (j in searchChars.indices) {
+                val cp = chars[i + j]
+                if (cp.char != searchChars[j]) {
+                    matched = false
+                    break
+                }
+                // Check same line (Y within tolerance)
+                if (kotlin.math.abs(cp.y - firstY) > fontSize * 0.5f) {
+                    matched = false
+                    break
+                }
+                totalWidth += cp.width
+            }
+
+            if (matched) {
+                matches.add(Match(
+                    pageNum = chars[i].pageNum,
+                    x = firstX,
+                    y = firstY,
+                    fontSize = fontSize,
+                    height = height,
+                    width = totalWidth,
+                    // The first matched character's font drives the
+                    // replacement. Mixed-font matches (rare in body text)
+                    // would still use the first char's font - good enough
+                    // for the runs of formatting we typically edit.
+                    font = chars[i].font
+                ))
+                i += searchChars.size
+            } else {
+                i++
+            }
+        }
+
+        return matches
+    }
+
+    /**
+     * Apply the replacement to a single match.
+     *
+     * Strategy: cover the original glyphs with a background-coloured
+     * rectangle large enough to swallow either old OR new text, then
+     * draw the new text using the SAME font the original was drawn in.
+     *
+     * Three departures from the prototype:
+     *  1. No font-size fudge factor. The size from PDFTextStripper IS
+     *     the correct visual size when paired with the original font;
+     *     it looked wrong before because we were rendering at the right
+     *     size in the wrong font (Helvetica is narrower than most bank
+     *     PDFs' DejaVu/Liberation, so 11pt Helvetica vs 11pt DejaVu
+     *     looked small AND mis-spaced).
+     *  2. Rectangle width = max(originalWidth, replacementWidth) so
+     *     short replacements still cover the original, and long
+     *     replacements don't bleed past their own backdrop.
+     *  3. Uses the original PDFont when available. Falls back to
+     *     Helvetica only if the original font can't render the new
+     *     text (subset fonts often lack ASCII glyphs entirely - an
+     *     embedded "ABCDEF+ArialMT" containing only the glyphs the
+     *     document actually uses would silently lose any letter you
+     *     tried to type that wasn't in that set).
+     */
+    private fun applyReplacement(
+        doc: PDDocument,
+        page: PDPage,
+        match: Match,
+        newText: String
+    ): Boolean {
+        return try {
+            val pageHeight = page.mediaBox.height
+            val pageWidth = page.mediaBox.width
+
+            val pdfX = match.x
+            val pdfY = match.y
+            val fontSize = match.fontSize
+
+            if (pdfX < -100 || pdfX > pageWidth + 100 ||
+                pdfY < -100 || pdfY > pageHeight + 100) {
+                Log.w(TAG, "Coordinates out of bounds, skipping")
+                return false
+            }
+
+            // ---- Choose the font for the replacement ----
+            // Try the original font first; if it can't render the new
+            // text (subset fonts often can't), fall back to Helvetica.
+            val replacementFont: PDFont = pickRenderableFont(match.font, newText)
+            val usingOriginalFont = (replacementFont === match.font)
+
+            // ---- Measure new text in that font ----
+            // PDF fonts report widths in "1000-unit" glyph space - the
+            // formula below converts to user units at the target size.
+            val newWidth = try {
+                replacementFont.getStringWidth(newText) / 1000f * fontSize
+            } catch (e: Exception) {
+                // If the chosen font still can't measure it (shouldn't
+                // happen after pickRenderableFont, but defensive), use
+                // a generous fallback. Better to over-cover than to
+                // leave stale characters peeking through.
+                Log.w(TAG, "getStringWidth failed: ${e.message} - using fallback")
+                newText.length * fontSize * WIDTH_FALLBACK_PER_CHAR
+            }
+
+            val rectWidth = maxOf(match.width, newWidth) + INPAINT_PADDING * 2
+
+            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true).use { stream ->
+                // PDFTextStripper reports Y from the TOP of the page;
+                // PDF content stream coordinates run from the BOTTOM.
+                // The Y-flip matrix below bridges the two so we can use
+                // pdfY directly as a top-of-line coordinate.
+                stream.saveGraphicsState()
+                val flipMatrix = Matrix()
+                flipMatrix.translate(0f, pageHeight)
+                flipMatrix.scale(1f, -1f)
+                stream.transform(flipMatrix)
+
+                // ---- Inpaint rectangle ----
+                // Sized to fontSize using cap-height and descender ratios,
+                // not eyeballed multipliers. This produces a rectangle
+                // tall enough for the line's actual visual reach
+                // (uppercase, accents, descenders) without being a
+                // wasteful tall band that bleeds into adjacent lines.
+                stream.setNonStrokingColor(1f, 1f, 1f)
+                stream.addRect(
+                    pdfX - INPAINT_PADDING,
+                    pdfY - fontSize * DESCENDER_RATIO,
+                    rectWidth,
+                    fontSize * (CAP_HEIGHT_RATIO + DESCENDER_RATIO)
+                )
+                stream.fill()
+
+                // ---- Draw replacement text ----
+                stream.setNonStrokingColor(0f, 0f, 0f)
+                stream.beginText()
+                stream.setFont(replacementFont, fontSize)
+                stream.newLineAtOffset(pdfX, pdfY)
+                stream.showText(newText)
+                stream.endText()
+
+                stream.restoreGraphicsState()
+            }
+            Log.d(TAG, "Replacement applied (font=${if (usingOriginalFont) "original" else "Helvetica fallback"}, " +
+                "origWidth=${match.width}, newWidth=$newWidth, rectWidth=$rectWidth)")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Replacement failed", e)
+            false
+        }
+    }
+
+    /**
+     * Pick a font that can actually render [text]. Tries the original
+     * font first; falls back to Helvetica if the original throws when
+     * asked to measure (which is PdfBox's signal for "I can\'t encode
+     * this character"). Logs the choice so a "looks wrong" report can
+     * be diagnosed from logcat.
+     */
+    /**
+     * Return the unique characters in [text] that [font] can't render.
+     * Tests each distinct character individually so we can report
+     * exactly which glyphs are missing - the model gets actionable
+     * information ("font missing: F, R") rather than a generic refusal.
+     */
+    private fun findUnrenderableChars(font: PDFont, text: String): String {
+        val missing = LinkedHashSet<Char>()
+        for (ch in text.toSet()) {
+            try {
+                font.encode(ch.toString())
+            } catch (_: Exception) {
+                missing.add(ch)
+            }
+        }
+        return missing.joinToString("")
+    }
+
+    private fun pickRenderableFont(original: PDFont?, text: String): PDFont {
+        if (original == null) {
+            Log.d(TAG, "pickRenderableFont: no original font - using Helvetica")
+            return PDType1Font.HELVETICA
+        }
+        return try {
+            // getStringWidth throws IllegalArgumentException for
+            // unencodable characters - if it succeeds we can render.
+            original.getStringWidth(text)
+            original
+        } catch (e: Exception) {
+            Log.w(TAG, "pickRenderableFont: original font ${original.javaClass.simpleName} " +
+                "can\'t render replacement (${e.javaClass.simpleName}: ${e.message}) - falling back to Helvetica")
+            PDType1Font.HELVETICA
+        }
+    }
+}

@@ -1,5 +1,7 @@
 # BabyBot
 
+> **I'm no longer working on BabyBot. It's now open source under the MIT license, and the code you see here is what you get:** no updates, no fixes, no support. Fork it, change it, learn from it, ship your own version. Have fun with it!
+
 **A fully agentic AI that lives on your Android phone.**
 
 You speak. BabyBot listens. It plans multi-step tasks and carries them out — reading and writing documents, identifying what's in your photos, handling your email, researching the web, and remembering the things and people in your life — with your choice of LLM, cloud or local, making the decisions.
@@ -11,20 +13,20 @@ You speak. BabyBot listens. It plans multi-step tasks and carries them out — r
 BabyBot does the legwork. **You stay in control of anything that leaves your phone.**
 
 [![Discord](https://img.shields.io/badge/Discord-Join_the_community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/qaSrVm2cAg)
-[![Play Store](https://img.shields.io/badge/Get_it_on-Play_Store-blue?style=for-the-badge&logo=googleplay)](https://play.google.com/store/apps/details?id=baby.bot.app)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
 [![TikTok](https://img.shields.io/badge/TikTok-@no0blvl99-000000?style=for-the-badge&logo=tiktok&logoColor=white)](https://www.tiktok.com/@no0blvl99)
 
-**Available now on Google Play for everyone.**
+**No longer on Google Play.** To use it, [build it yourself](#build-it-yourself).
 
 🎥 **See BabyBot in action** → [tiktok.com/@no0blvl99](https://www.tiktok.com/@no0blvl99)
 
-*BabyBot evolves fast. Some older videos show features that have since changed or been removed, mostly to comply with Google Play policy. This README is always the up-to-date reference.*
+*Some older videos show features that have since changed or been removed, mostly to comply with Google Play policy.*
 
 ---
 
 ## Why this is different
 
-There are a lot of AI apps on the Play Store. Most are chat wrappers. BabyBot isn't.
+There are a lot of AI apps. Most are chat wrappers. BabyBot isn't.
 
 | Capability | ChatGPT app | Gemini | Claude app | Bixby / Assistant | **BabyBot** |
 |---|:-:|:-:|:-:|:-:|:-:|
@@ -136,7 +138,18 @@ And it works in the other direction too. **Files are created directly on your de
 
 > ✅ **Cloud generation through OpenAI and Gemini is tested and works very well** — the recommended route.
 >
-> ⚠️ **Beta:** image and video generation on **local** backends (ComfyUI, Stable Diffusion WebUI) hasn't been fully tested yet. Expect rough edges — and please report what you find in the Discord.
+> ⚠️ **Beta:** image and video generation on **local** backends (ComfyUI, Stable Diffusion WebUI) hasn't been fully tested yet. Expect rough edges — and there are no more fixes coming from me.
+
+### ✏️ Drawings made of code
+
+No diffusion model involved. The chat model **writes a small program that draws the picture**, looks at the result and corrects it.
+
+- Stills and moving pictures, including 3D scenes written as shaders. Moving ones can be saved as video.
+- Works from a reference photo: one you attach, one BabyBot remembers, or one from the web
+- Undo and small edits, so you can say *"less fog"* instead of starting over
+- How good it looks depends on the model, and heavy shaders can take a while on a phone
+
+There is also a 3D drawing engine that uses free models and textures. That one is **unfinished**.
 
 ### 🔍 Fully agentic — does real work
 
@@ -146,17 +159,17 @@ And it works in the other direction too. **Files are created directly on your de
 - **Recall** — re-read an earlier search without re-running it, even after a restart
 - **Baby Assist (planner / worker mode)** — a frontier model writes the plan, a cheaper or local model carries it out. Frontier-quality decisions at local-token cost.
 - **Continue button** — long agentic tasks resume across sessions, app restarts, even days later
-- **Persistent context** — your conversations save locally, encrypted at rest
+- **Persistent context** — your conversations are saved locally on the phone
 
 ### 🔌 Bring your own LLM
 
-Six backends. Configure them all. Switch between them mid-conversation.
+Configure as many backends as you like. Switch between them mid-conversation.
 
 - **Anthropic** — Claude family
 - **OpenAI** — GPT family and o-series
 - **Google Gemini** — Pro and Flash
 - **OpenRouter** — dozens of models through one API
-- **Ollama** — point at any local server (LAN or DDNS), use any model
+- **Ollama** — point at any local server (LAN or DDNS), use any model, or use Ollama Cloud with a key
 - **Custom** — any OpenAI-compatible endpoint
 
 First launch walks you through **setting up a model**, so you're chatting within a minute.
@@ -186,72 +199,76 @@ Just ask BabyBot for things. If a capability is there, it'll use it. If it isn't
 
 ## Privacy
 
-- **BabyBot is free and supported by ads** (Google AdMob). Ads are served by Google, which may use your device's advertising ID — see Google's privacy policy for details.
+- **Ads:** the app contains a Google AdMob banner. This code only has Google's **test** ad IDs in it. The ad SDK still talks to Google, so if you don't want that, remove `AdBanner` and the `play-services-ads` dependency.
 - **No analytics from BabyBot itself.** No BabyBot server, no crash reporter of our own.
 - **Your files stay on your device.** Everything BabyBot creates is saved to `Downloads/BabyBot/` on your phone — never uploaded to a BabyBot cloud.
 - **Cloud LLM calls** go directly to whichever provider you configured. There is no BabyBot server in the middle. What you send to a cloud provider (OpenAI, Google, Anthropic, OpenRouter…) is handled under *their* privacy policy and is outside BabyBot's control — use Ollama if you want to keep it local.
 - **Local mode** with Ollama + web search off keeps your conversations on your own network (ad requests still go to Google).
 - **Email** goes directly between your phone and your own mail server. Off unless you add an account.
 - **Location, contacts, photos** are opt-in per feature. Default off.
-- **API keys and email passwords** are stored encrypted on-device.
-- **Google ML Kit** includes anonymous SDK telemetry as part of Google's bundled libraries. Planned to be replaced with raw TFLite in a future version.
-
-<!-- Add links here once hosted: Privacy policy · Terms of Service -->
-
----
-
-## Roadmap
-
-**Coming next:**
-- WorkManager-backed background ML downloads
-- Per-component sub-image matching via on-device object detection
-
-**On the horizon:**
-- **Android Auto support** — voice-driven AI agent in your car. BYO LLM. Privacy-first alternative to Google Assistant in the dashboard.
-- MobileCLIP integration for better semantic image matching
-- Improved local-model tool-call reliability across the Ollama model zoo
-
-**Long-term:**
-- iOS port (no committed timeline)
-- Multi-modal voice (speak with feeling, not just transcribe)
+- **API keys, email passwords and chats are not encrypted by the app.** They are saved as plain text in BabyBot's private app storage. Other apps can't normally read that, and app backup is switched off, but someone with root or debug access to the phone could. If you build on this, moving them to the Android Keystore is a good first job.
+- **Plain HTTP is allowed**, so that local servers work. Use HTTPS for anything outside your home network.
+- **Google ML Kit** includes anonymous SDK telemetry as part of Google's bundled libraries.
 
 ---
 
-## Get BabyBot
+## Ideas I never got to
 
-1. **Install from Google Play** → [play.google.com/store/apps/details?id=baby.bot.app](https://play.google.com/store/apps/details?id=baby.bot.app)
-2. **Set up a model** — point at your Ollama server or paste an API key
-3. **Say hi in the Discord** → [discord.gg/qaSrVm2cAg](https://discord.gg/qaSrVm2cAg)
+Yours if you want them:
 
-**Feedback especially welcome on:**
-- Real-world image identification — products, places, plants, components
-- Email auto-reply in real inboxes
-- Local Ollama setup pain points
-- Battery / performance with the embedding tier active
-- Tool-call weirdness across different local models
-- Document-reading edge cases (heavily formatted PDFs, multi-sheet Excels)
+- Android Auto support: a voice-driven agent in the car, with your own LLM
+- Encrypted storage for keys and passwords
+- MobileCLIP for better image matching
+- Finishing the 3D drawing engine
+- Better tool calling with small local models
+- An iOS version
 
-Feedback channels: the **Discord** (fastest), a Play Store review, or open an issue on this repo.
+---
+
+## Build it yourself
+
+You need a current [Android Studio](https://developer.android.com/studio) with Android SDK 37. The app runs on Android 7.0 (API 24) and up.
+
+1. Clone this repo and open the folder in Android Studio
+2. Let Gradle sync, then press **Run** with your phone connected
+
+Or from the command line (needs the Android SDK, result is in `app/build/outputs/apk/debug/`):
+
+```
+./gradlew assembleDebug
+```
+
+3. On first launch, **set up a model**: point BabyBot at your Ollama server or paste an API key
+
+Before you publish your own version:
+
+- **Change the app ID** (`applicationId` in `app/build.gradle.kts`), `baby.bot.app` is taken
+- **Use your own signing key.** The release build is set to the debug key
+- **AdMob:** put your own IDs into `AdsConfig.kt` **and** `AndroidManifest.xml`, or remove the ads
+- **Change the donate and Discord links** in `MainScreen.kt`, they are mine
+
+Questions? People may still be around in the [Discord](https://discord.gg/qaSrVm2cAg), but I don't offer support.
 
 ---
 
 ## About
 
-BabyBot is built by [Robert Nilges / PixCats](https://github.com/PixCats)
+BabyBot was built by [Robert Nilges / PixCats](https://github.com/PixCats)
 
 Other projects:
 - **[SteamWidget](https://github.com/PixCats/SteamWidget)** — Steam stats widget for Windows
-- **MyLuck** — also on the Play Store
+- **[DriveWidget](https://github.com/PixCats/DriveWidget)** — shows your drives on the Windows 11 desktop
+- **MyLuck**
 
 ---
 
 ## License
 
-**BabyBot is closed-source software.** This repository is the public face of the project — documentation, issue tracking, release notes. The application source code is not published.
+[MIT](LICENSE). Do what you want with it, just keep the copyright notice. It comes without any warranty.
 
-Compiled APKs are distributed exclusively through Google Play. Sideloaded redistribution of the APK is not authorized. Reverse engineering, decompilation, and disassembly are prohibited except where expressly permitted by applicable law.
+The libraries it uses (Google ML Kit, MediaPipe, AdMob, PDFBox and others) have their own licenses and terms.
 
-Copyright © 2025–2026 Robert Nilges / PixCats. All rights reserved.
+Copyright © 2025–2026 Robert Nilges / PixCats.
 
 ---
 
